@@ -184,7 +184,7 @@ String _lineName(SaleItem it) => switch (it.kind) {
 /// [paid] is what has been paid against the invoice so far (all payments,
 /// not only at the counter); defaults to the amount paid at sale.
 Future<Uint8List> invoicePdf(AppSettings st, Sale sale, {Party? customer, PaperKind paper = PaperKind.a4, String cashier = '', Money? paid}) async {
-  if (paper != PaperKind.a4) return _thermalInvoice(st, sale, paper, cashier: cashier, paid: paid);
+  if (paper != PaperKind.a4) return _thermalInvoice(st, sale, paper, cashier: cashier, paid: paid, customer: customer);
   final h = PdfHelper(st);
   final doc = pw.Document(title: sale.number, author: st.businessName);
   final paidSoFar = paid ?? sale.paidAtSale;
@@ -235,49 +235,217 @@ Future<Uint8List> invoicePdf(AppSettings st, Sale sale, {Party? customer, PaperK
   return doc.save();
 }
 
-Future<Uint8List> _thermalInvoice(AppSettings st, Sale sale, PaperKind paper, {String cashier = '', Money? paid}) async {
+/// A thermal-roll PDF and how to print it: the paper size to request from
+/// the printer driver, and a way to lay it out again with wider side
+/// margins if the printer cannot print as close to the edge.
+class RollReceipt {
+  final PdfPageFormat paper; // roll width x tallest page, with the margins used
+  final Future<Uint8List> Function({double? minSide, double? minTop, double? minBottom, double? maxPageHeight}) relayout;
+  final int pages;
+  const RollReceipt(this.paper, this.relayout, this.pages);
+}
+
+/// What to send to a printer for a roll receipt, given the page the printer
+/// driver actually set up ([printer], with its unprintable margins).
+///
+/// * If the driver did not accept the receipt's length (its page is
+///   shorter), the receipt is split again into parts no longer than the
+///   driver's page, so the end of the bill is never lost.
+/// * If the printer cannot print as close to an edge as the receipt does,
+///   the receipt is laid out again inside the printable area (never cropped
+///   or scaled), with no part longer than the page already requested.
+/// Otherwise the bytes go out unchanged (the same as the preview).
+Future<Uint8List> layoutRollForPrinter(Uint8List bytes, PdfPageFormat printer) async {
+  final roll = rollReceipts[bytes];
+  if (roll == null) return bytes;
+  final r = roll.paper;
+  const tol = 0.5;
+  final validHeight = printer.height.isFinite && printer.height > 30 * PdfPageFormat.mm;
+  final shortPage = validHeight && printer.height + tol < r.height;
+  final side = printer.marginLeft > printer.marginRight ? printer.marginLeft : printer.marginRight;
+  final wideSide = side > r.marginLeft + tol && side < r.width / 4;
+  final wideTop = printer.marginTop > r.marginTop + tol && printer.marginTop < 20 * PdfPageFormat.mm;
+  final wideBottom = printer.marginBottom > r.marginBottom + tol && printer.marginBottom < 20 * PdfPageFormat.mm;
+  if (!shortPage && !wideSide && !wideTop && !wideBottom) return bytes;
+  final cap = shortPage ? printer.height : r.height;
+  return roll.relayout(
+    minSide: wideSide ? side + tol : null,
+    minTop: wideTop ? printer.marginTop + tol : null,
+    minBottom: wideBottom ? printer.marginBottom + tol : null,
+    maxPageHeight: cap,
+  );
+}
+
+/// Roll receipts made by [invoicePdf], found from their bytes by the print
+/// actions so they are sent at the roll size, not the driver's default page.
+final rollReceipts = Expando<RollReceipt>('rollReceipt');
+
+/// Longest page sent to a thermal printer. Most receipt drivers use a
+/// 297 mm page by default; keeping every page at or under it means nothing
+/// is cut off even when a driver ignores the custom paper length.
+const double rollMaxPageMm = 297;
+
+/// Side margins inside the printable area of common roll printers
+/// (80 mm paper prints 72 mm wide, 58 mm paper prints 48 mm wide).
+double rollSideMarginMm(PaperKind paper) => paper == PaperKind.thermal58 ? 5.0 : 4.0;
+
+/// Lays [blocks] out on a roll: every page is exactly as tall as its
+/// content and never taller than [rollMaxPageMm]. Blocks are never split, so
+/// an item or the totals are never cut between pages; a long bill continues
+/// on the next page with a "continued" line.
+Future<Uint8List> _rollPdf({
+  required String title,
+  required double widthMm,
+  required double sideMm,
+  required List<pw.Widget> Function() blocks,
+  required pw.Widget Function(int page) continuedTop,
+  required pw.Widget continuedBottom,
+  double? minSideMargin,
+  double? minTop,
+  double? minBottom,
+  double? maxPageHeight,
+}) async {
+  double atLeast(double base, double? min) => min != null && min > base ? min : base;
+  final side = atLeast(sideMm * PdfPageFormat.mm, minSideMargin);
+  final width = widthMm * PdfPageFormat.mm;
+  final top = atLeast(3 * PdfPageFormat.mm, minTop);
+  final bottom = atLeast(4 * PdfPageFormat.mm, minBottom);
+  final maxPage = maxPageHeight != null && maxPageHeight < rollMaxPageMm * PdfPageFormat.mm ? maxPageHeight : rollMaxPageMm * PdfPageFormat.mm;
+
+  // Measure each block at the receipt width.
+  final probe = pw.Document();
+  final measure = PdfPageFormat(width, double.infinity, marginLeft: side, marginRight: side, marginTop: 0, marginBottom: 0);
+  final list = blocks();
+  for (final b in list) {
+    probe.addPage(pw.Page(pageFormat: measure, build: (_) => b));
+  }
+  probe.addPage(pw.Page(pageFormat: measure, build: (_) => continuedTop(2)));
+  probe.addPage(pw.Page(pageFormat: measure, build: (_) => continuedBottom));
+  await probe.save(); // pages are laid out (and measured) when saved
+  final hs = [for (final pg in probe.document.pdfPageList.pages) pg.pageFormat.height];
+  final heights = hs.sublist(0, list.length);
+  final contTop = hs[list.length];
+  final contBottom = hs[list.length + 1];
+
+  // Pack blocks onto pages.
+  final usable = maxPage - top - bottom;
+  final chunks = <List<int>>[];
+  var cur = <int>[];
+  var h = 0.0;
+  for (var i = 0; i < heights.length; i++) {
+    final reserve = (chunks.isEmpty ? 0.0 : contTop) + contBottom;
+    if (cur.isNotEmpty && h + heights[i] + reserve > usable) {
+      chunks.add(cur);
+      cur = [];
+      h = 0;
+    }
+    cur.add(i);
+    h += heights[i];
+  }
+  if (cur.isNotEmpty) chunks.add(cur);
+
+  final fresh = blocks();
+  final doc = pw.Document(title: title);
+  final format = PdfPageFormat(width, double.infinity, marginLeft: side, marginRight: side, marginTop: top, marginBottom: bottom);
+  for (var p = 0; p < chunks.length; p++) {
+    doc.addPage(pw.Page(
+      pageFormat: format,
+      build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+        if (p > 0) continuedTop(p + 1),
+        for (final i in chunks[p]) fresh[i],
+        if (p < chunks.length - 1) continuedBottom,
+      ]),
+    ));
+  }
+  final bytes = await doc.save();
+  var tallest = 0.0;
+  for (final pg in doc.document.pdfPageList.pages) {
+    if (pg.pageFormat.height > tallest) tallest = pg.pageFormat.height;
+  }
+  rollReceipts[bytes] = RollReceipt(
+    PdfPageFormat(width, tallest, marginLeft: side, marginRight: side, marginTop: top, marginBottom: bottom),
+    ({double? minSide, double? minTop, double? minBottom, double? maxPageHeight}) => _rollPdf(
+          title: title,
+          widthMm: widthMm,
+          sideMm: sideMm,
+          blocks: blocks,
+          continuedTop: continuedTop,
+          continuedBottom: continuedBottom,
+          minSideMargin: minSide,
+          minTop: minTop,
+          minBottom: minBottom,
+          maxPageHeight: maxPageHeight,
+        ),
+    chunks.length,
+  );
+  return bytes;
+}
+
+Future<Uint8List> _thermalInvoice(AppSettings st, Sale sale, PaperKind paper, {String cashier = '', Money? paid, Party? customer}) async {
   final paidSoFar = paid ?? sale.paidAtSale;
   final remaining = sale.total - paidSoFar;
   final width = paper == PaperKind.thermal58 ? 58.0 : 80.0;
   final fs = paper == PaperKind.thermal58 ? 7.5 : 8.5;
-  final doc = pw.Document(title: sale.number);
-  pw.Widget row(String a, String b, {bool bold = false}) => pw.Row(children: [
-        pw.Expanded(child: pw.Text(ascii(a), style: pw.TextStyle(fontSize: fs, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal))),
-        pw.Text(ascii(b), style: pw.TextStyle(fontSize: fs, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+  pw.TextStyle ts({bool bold = false, double? size}) => pw.TextStyle(fontSize: size ?? fs, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal);
+  // Label on the left, value on the right; a long value (customer name,
+  // amount) wraps inside its share of the width instead of running off.
+  pw.Widget row(String a, String b, {bool bold = false}) => pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Expanded(flex: 5, child: pw.Text(ascii(a), style: ts(bold: bold))),
+        pw.SizedBox(width: 3),
+        pw.Expanded(flex: 5, child: pw.Text(ascii(b), textAlign: pw.TextAlign.right, style: ts(bold: bold))),
       ]);
-  doc.addPage(pw.Page(
-    pageFormat: PdfPageFormat(width * PdfPageFormat.mm, double.infinity, marginAll: 3 * PdfPageFormat.mm),
-    build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-      pw.Text(ascii(st.businessName), textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: fs + 4, fontWeight: pw.FontWeight.bold)),
-      if (st.address.isNotEmpty) pw.Text(ascii(st.address), textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: fs - 1)),
-      if (st.phone.isNotEmpty) pw.Text(ascii(st.phone), textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: fs - 1)),
-      if (PdfHelper(st).hasContact)
-        pw.Padding(padding: const pw.EdgeInsets.only(top: 2), child: pw.Center(child: PdfHelper(st).contactLine(fontSize: fs, align: pw.MainAxisAlignment.center))),
-      pw.Divider(borderStyle: pw.BorderStyle.dashed),
-      row('Invoice', sale.number, bold: true),
-      row('Date', _dt.format(sale.date)),
-      if (sale.edited) row('Revised', _dt.format(sale.edits.last.at)),
-      row('Customer', sale.customerName),
-      if (cashier.isNotEmpty) row('Cashier', cashier),
-      if (sale.status == DocStatus.cancelled) pw.Text('*** CANCELLED ***', textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: fs + 1, fontWeight: pw.FontWeight.bold)),
-      pw.Divider(borderStyle: pw.BorderStyle.dashed),
-      for (final it in sale.items) ...[
-        pw.Text(ascii(_lineName(it)), style: pw.TextStyle(fontSize: fs, fontWeight: pw.FontWeight.bold)),
-        row('  ${it.qty.format()} x ${money(it.unitPrice, st)}${it.discount.isZero ? '' : ' - ${money(it.discount, st)}'}', money(it.net, st)),
-        if (it.serials.isNotEmpty) pw.Text(ascii('  S/N: ${it.serials.map(SerialRecord.displayOf).join(', ')}'), style: pw.TextStyle(fontSize: fs - 1)),
-      ],
-      pw.Divider(borderStyle: pw.BorderStyle.dashed),
-      row('Subtotal', money(sale.subtotal - sale.lineDiscounts, st)),
-      if (!sale.invoiceDiscount.isZero) row('Discount', '- ${money(sale.invoiceDiscount, st)}'),
-      row('TOTAL', money(sale.total, st), bold: true),
-      row(paid == null ? 'Paid (${sale.method.label})' : 'Paid to date', money(paidSoFar, st)),
-      if (remaining.isPositive) row('Balance due', money(remaining, st), bold: true),
-      pw.Divider(borderStyle: pw.BorderStyle.dashed),
-      pw.Text(ascii(st.receiptFooter), textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: fs - 0.5)),
-      pw.SizedBox(height: 8),
-    ]),
-  ));
-  return doc.save();
+  pw.Widget dashed() => pw.Divider(borderStyle: pw.BorderStyle.dashed, height: 8);
+  final h = PdfHelper(st);
+  List<pw.Widget> blocks() => [
+        pw.Text(ascii(st.businessName), textAlign: pw.TextAlign.center, style: ts(bold: true, size: fs + 4)),
+        if (st.address.isNotEmpty) pw.Text(ascii(st.address), textAlign: pw.TextAlign.center, style: ts(size: fs - 1)),
+        if (st.phone.isNotEmpty) pw.Text(ascii(st.phone), textAlign: pw.TextAlign.center, style: ts(size: fs - 1)),
+        if (h.hasContact)
+          pw.Padding(padding: const pw.EdgeInsets.only(top: 2), child: pw.Center(child: h.contactLine(fontSize: fs, align: pw.MainAxisAlignment.center))),
+        dashed(),
+        row('Invoice', sale.number, bold: true),
+        row('Date', _dt.format(sale.date)),
+        if (sale.edited) row('Revised', _dt.format(sale.edits.last.at)),
+        row('Customer', sale.customerName),
+        if (customer != null && customer.phone.isNotEmpty) row('Mobile', customer.phone),
+        if (cashier.isNotEmpty) row('Cashier', cashier),
+        if (sale.status == DocStatus.cancelled) pw.Text('*** CANCELLED ***', textAlign: pw.TextAlign.center, style: ts(bold: true, size: fs + 1)),
+        dashed(),
+        // One block per item: an item is never split across pages.
+        for (var k = 0; k < sale.items.length; k++)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 2),
+            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+              pw.Text(ascii('${k + 1}. ${_lineName(sale.items[k])}'), style: ts(bold: true)),
+              row('  ${sale.items[k].qty.format()} x ${money(sale.items[k].unitPrice, st)}', money(sale.items[k].gross, st)),
+              if (!sale.items[k].discount.isZero) row('  Discount', '- ${money(sale.items[k].discount, st)}'),
+              if (sale.items[k].serials.isNotEmpty) pw.Text(ascii('  S/N: ${sale.items[k].serials.map(SerialRecord.displayOf).join(', ')}'), style: ts(size: fs - 1)),
+            ]),
+          ),
+        // Totals and payment kept together.
+        pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+          dashed(),
+          row('Items', '${sale.items.length}'),
+          row('Subtotal', money(sale.subtotal - sale.lineDiscounts, st)),
+          if (!sale.invoiceDiscount.isZero) row('Bill discount', '- ${money(sale.invoiceDiscount, st)}'),
+          row('TOTAL', money(sale.total, st), bold: true),
+          row(paid == null ? 'Paid (${sale.method.label})' : 'Paid to date', money(paidSoFar, st)),
+          if (remaining.isPositive) row('Balance due', money(remaining, st), bold: true),
+          if (remaining.isNegative) row('Paid in excess', money(-remaining, st)),
+          dashed(),
+        ]),
+        if (st.receiptFooter.trim().isNotEmpty) pw.Text(ascii(st.receiptFooter.trim()), textAlign: pw.TextAlign.center, style: ts(size: fs - 0.5)),
+        // Feed past the tear bar / cutter so the last line is not cut.
+        pw.SizedBox(height: 10 * PdfPageFormat.mm),
+      ];
+  return _rollPdf(
+    title: sale.number,
+    widthMm: width,
+    sideMm: rollSideMarginMm(paper),
+    blocks: blocks,
+    continuedTop: (p) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 3), child: pw.Text(ascii('${sale.number} - continued (part $p)'), textAlign: pw.TextAlign.center, style: ts(bold: true, size: fs - 0.5))),
+    continuedBottom: pw.Padding(padding: const pw.EdgeInsets.only(top: 3), child: pw.Text('- continued on next part -', textAlign: pw.TextAlign.center, style: ts(size: fs - 1))),
+  );
 }
 
 // ───────────────────────── Quotation ─────────────────────────

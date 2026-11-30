@@ -154,3 +154,8 @@ the developer; ☐ = must be checked by a person on the real machine.
 - [ ] Customer balance Rs 11,500; a Rs 11,500 payment settles it.
 - [ ] Dashboard sales Rs 10,500, gross profit Rs 2,000; Profit & Loss shows labour Rs 1,000 as worker's money.
 - [ ] Sales → Labour lists the line with the worker's name.
+
+## Small receipt printing (30 Nov — not yet tested on a Windows thermal printer)
+- [ ] 2-item bill on 80 mm and 58 mm: whole receipt, nothing cut on the right.
+- [ ] 30-item bill with non-stock, labour, discounts, partial payment, long customer name: all items, totals, balance and footer print (in two parts).
+- [ ] Quick print (Settings printer) and Print… both give the same result as the preview.

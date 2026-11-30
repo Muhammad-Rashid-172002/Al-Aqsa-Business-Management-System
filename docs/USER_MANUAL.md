@@ -103,6 +103,13 @@ Reports → pick a report → date range → **Excel / CSV / PDF**. Profit is **
 - An optional alternate number can be saved. Landlines and invalid numbers are skipped, and a clear message is shown instead of a broken link.
 - WhatsApp Desktop opens directly if it is installed; otherwise the browser opens wa.me, which hands over to WhatsApp Desktop or WhatsApp Web. An internet connection is needed for WhatsApp itself; the rest of the software stays offline.
 
+## Small receipts (58 / 80 mm)
+
+- The receipt is as long as the bill: every item (with serial numbers, discounts, non-stock items and labour), totals, payment, balance and footer are printed.
+- A long bill continues on the next part of the roll ("continued on next part"), at most 297 mm per part, so even a printer driver that only feeds its default 297 mm page prints everything. An item or the totals are never split between parts.
+- The receipt is sent to the printer at the roll width (58 or 80 mm, Settings → Receipt format) and its own length, not the driver's default page. Side margins are 4 mm (80 mm) / 5 mm (58 mm), inside the printable width of common thermal printers; if the printer reports a wider unprintable edge the receipt is laid out again to fit, not cropped or scaled.
+- In Windows printer preferences, a "Receipt" / roll paper size of the right width is recommended; if receipts still stop early, set the driver's paper length to 297 mm or "continuous".
+
 ## Shop contact on printouts
 
 - Every customer document (A4 and thermal invoices, payment receipts, return receipts / credit notes, customer and account statements, quotations, repair receipts, PDF exports) shows **Contact: M. Osama** with a green WhatsApp badge and **0371-5263580** under the shop name. On customer statements it is also in every page footer.

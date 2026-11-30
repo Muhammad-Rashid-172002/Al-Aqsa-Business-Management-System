@@ -131,6 +131,13 @@ Every scenario ends with `IntegrityService.check()` reporting no issues.
 - `test/billing_edit_test.dart` updated back to labour on invoices.
 - Full pure-Dart suite 159/159 passed; analyze clean (3.41.6), deprecation infos only (3.50).
 
+### Small receipt printing (30 Nov)
+- Cause found: the receipt was one page as long as the bill, but it was printed with the driver's default page (`usePrinterSettings: true`); the Windows printing plugin renders each PDF page onto one printer page without scaling, so anything below the driver's page length was cut. 3 mm side margins also put the right-aligned amounts outside the 72 / 48 mm printable width.
+- Fix: receipt laid out in parts of at most 297 mm, each exactly as tall as its content, items and totals kept whole; sent at the roll width and receipt length (custom paper); 4 / 5 mm side margins, re-laid out when the printer reports a wider edge; long values wrap.
+- `test/thermal_receipt_test.dart` (passed here): 2-item bill = 1 part (80x94 mm, 58x93 mm); 30-line bill with non-stock, labour, line + bill discounts, partial payment, long names = 2 parts (80 mm: 293 + 244 mm; 58 mm: 293 + 241 mm); relayout with a 7 mm edge; A4 unchanged. pdftotext on the PDFs: all 30 lines, clips, labour, TOTAL, Balance due, customer name, mobile and shop contact present.
+- Review follow-up: if the driver sets up a shorter page than requested (custom length refused), the receipt is split again into parts no longer than that page (tested with a 200 mm page: 3 parts, all 30 lines, TOTAL, balance and footer present); wider printer margins never make a part longer than the requested length; a refused direct print now shows a message and opens the print dialog.
+- Full pure-Dart suite 160/160 passed; analyze clean (3.41.6), deprecation infos only (3.50).
+
 ## 3. Your local results (Mac)
 Dependency-fix run, from your `verify_logs/` on 16 Nov (read by the developer from the files on your Mac): pub get ✅, deps ✅, analyze ✅, `flutter test` ✅ **61/61 passed** (incl. `widget_test.dart` and `export_print_test.dart`), `flutter build macos --release` ✅ (`al_aqsa_cctv.app`, 52 MB). `key_versions.txt` matches section 1.
 

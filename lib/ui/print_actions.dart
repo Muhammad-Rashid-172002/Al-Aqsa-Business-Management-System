@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
 import '../domain/models/operations.dart';
@@ -93,9 +94,20 @@ Future<void> showPdf(BuildContext context, AppSettings st, Future<Uint8List> Fun
   );
 }
 
+/// For a thermal-roll receipt the driver is asked for the roll width and
+/// the receipt's own length (not its default page, which cut long
+/// receipts); [layoutRollForPrinter] then fits the receipt to the page the
+/// driver really set up.
+LayoutCallback _layoutFor(Uint8List bytes) => (PdfPageFormat printer) => layoutRollForPrinter(bytes, printer);
+
 Future<void> printWithDialog(BuildContext context, Uint8List bytes, {required String name}) async {
   try {
-    await Printing.layoutPdf(onLayout: (_) async => bytes, name: name, usePrinterSettings: true);
+    final roll = rollReceipts[bytes];
+    if (roll != null) {
+      await Printing.layoutPdf(onLayout: _layoutFor(bytes), name: name, format: roll.paper, usePrinterSettings: false, forceCustomPrintPaper: true);
+    } else {
+      await Printing.layoutPdf(onLayout: (_) async => bytes, name: name, usePrinterSettings: true);
+    }
   } catch (e) {
     if (context.mounted) showToast(context, 'Printing is not available: $e', error: true);
   }
@@ -111,8 +123,16 @@ Future<bool> quickPrint(BuildContext context, AppSettings st, Uint8List bytes, {
       if (context.mounted) await printWithDialog(context, bytes, name: name);
       return false;
     }
-    final ok = await Printing.directPrintPdf(printer: target.first, onLayout: (_) async => bytes, name: name, usePrinterSettings: true);
+    final roll = rollReceipts[bytes];
+    final ok = roll != null
+        ? await Printing.directPrintPdf(printer: target.first, onLayout: _layoutFor(bytes), name: name, format: roll.paper, usePrinterSettings: false, forceCustomPrintPaper: true)
+        : await Printing.directPrintPdf(printer: target.first, onLayout: (_) async => bytes, name: name, usePrinterSettings: true);
     if (context.mounted && ok) showToast(context, 'Sent to ${target.first.name}');
+    if (!ok && context.mounted) {
+      // The driver refused the job (for example the paper size): never fail silently.
+      showToast(context, 'Printer "${target.first.name}" did not accept the job. Opening the print dialog instead.', error: true);
+      await printWithDialog(context, bytes, name: name);
+    }
     return ok;
   } catch (e) {
     if (context.mounted) showToast(context, 'Could not print: $e', error: true);
