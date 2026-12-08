@@ -34,6 +34,7 @@ enum Permission {
   manageExpenses,
   permanentDelete, // owner only: erase a record for good
   editInvoices, // owner only: change a completed invoice (history kept)
+  manageProfitDeductions, // owner only: manual deductions from monthly net profit
 }
 
 const rolePermissions = <UserRole, Set<Permission>>{

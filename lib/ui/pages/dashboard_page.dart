@@ -8,6 +8,7 @@ import '../../domain/models/party.dart';
 import '../../domain/models/user.dart';
 import '../../domain/services/report_service.dart';
 import '../../domain/services/backup_service.dart' show appDisplayName;
+import '../profit_deduction_flow.dart';
 import '../providers.dart';
 import '../splash/splash_screen.dart' show AppLogoFull;
 import '../theme.dart';
@@ -44,10 +45,10 @@ class DashboardPage extends ConsumerWidget {
     final monthSales = app.reports.salesTotal(DateRange.thisMonth(now));
     final purchases = app.reports.purchaseTotal(range);
     final stock = app.reports.stock();
-    final valuation = app.inventory.stockValuation();
+    final sv = app.inventory.stockValueSummary();
     final low = stock.where((r) => r.product.isLowStock).length;
     final out = stock.where((r) => r.product.isOutOfStock).length;
-    final totalQty = stock.fold(0.0, (a, r) => a + (r.product.stockQty.isPositive ? r.product.stockQty.asDouble : 0));
+    final totalQty = sv.saleableQty.asDouble;
     final months = app.reports.monthly(6);
     final top = app.reports.productSales(range).take(6).toList();
     final byCat = app.reports.stockValueByCategory();
@@ -166,14 +167,41 @@ class DashboardPage extends ConsumerWidget {
                 caption: 'Stock products only, before expenses • margin ${(profit.marginBp / 100).toStringAsFixed(1)}%',
                 tone: profit.grossProfit.isNegative ? c.danger : c.accent,
               ),
-              StatCard(label: 'Customer Receivables', icon: Icons.call_received_rounded, value: AnimatedMoney(app.parties.totalReceivables())),
-              StatCard(label: 'Supplier Payables', icon: Icons.call_made_rounded, value: AnimatedMoney(app.parties.totalPayables()), tone: c.danger),
             ]),
+            const SizedBox(height: 16),
+            MonthlyProfitCard(month: DateTime(range.to.year, range.to.month)),
+            const SizedBox(height: 16),
+            grid([
+              StatCard(
+                key: const Key('dash-stock-value'),
+                label: 'Current Stock Value',
+                icon: Icons.account_balance_outlined,
+                value: AnimatedMoney(sv.saleable),
+                caption: 'Saleable stock at purchase cost${sv.withTechnicians.isPositive ? ' • + ${sv.withTechnicians.format()} with technicians' : ''}',
+              ),
+              StatCard(
+                  key: const Key('dash-payable'),
+                  label: 'Total Supplier Payable',
+                  icon: Icons.call_made_rounded,
+                  value: AnimatedMoney(app.parties.totalPayables()),
+                  caption: 'Owed to suppliers (not reduced by sales)',
+                  tone: c.danger),
+              StatCard(key: const Key('dash-receivable'), label: 'Total Customer Receivable', icon: Icons.call_received_rounded, value: AnimatedMoney(app.parties.totalReceivables())),
+              StatCard(key: const Key('dash-stock-qty'), label: 'Total Stock Quantity', icon: Icons.stacked_bar_chart_rounded, value: AnimatedCount(totalQty.round()), caption: 'Saleable units incl. metres'),
+              StatCard(
+                key: const Key('dash-faulty-value'),
+                label: 'Faulty & Damaged Stock',
+                icon: Icons.report_gmailerrorred_outlined,
+                value: AnimatedMoney(sv.faultyAndDamaged),
+                caption: 'At cost • Faulty ${sv.faulty.format()} • Damaged ${sv.damaged.format()}',
+                tone: c.warning,
+              ),
+            ], minWidth: 220),
             const SizedBox(height: 16),
           ],
           grid([
             StatCard(label: 'Total Products', icon: Icons.inventory_2_outlined, value: AnimatedCount(stock.length)),
-            StatCard(label: 'Total Stock Quantity', icon: Icons.stacked_bar_chart_rounded, value: AnimatedCount(totalQty.round()), caption: 'All units incl. metres'),
+            if (!fin) StatCard(key: const Key('dash-stock-qty'), label: 'Total Stock Quantity', icon: Icons.stacked_bar_chart_rounded, value: AnimatedCount(totalQty.round()), caption: 'Saleable units incl. metres'),
             StatCard(
                 label: 'Low Stock',
                 icon: Icons.warning_amber_rounded,
@@ -186,7 +214,6 @@ class DashboardPage extends ConsumerWidget {
                 value: AnimatedCount(out),
                 tone: c.danger,
                 onTap: () => ref.read(navProvider.notifier).state = NavItem.inventory),
-            if (fin) StatCard(label: 'Inventory Value (FIFO cost)', icon: Icons.account_balance_outlined, value: AnimatedMoney(valuation)),
           ], minWidth: 220),
           const SizedBox(height: 16),
           if (fin)

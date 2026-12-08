@@ -430,11 +430,11 @@ class ReportBuilder {
 
     ExportTable business(String title, String keyLabel, List<(String, DateRange)> periods) {
       final rows = <List<Object?>>[];
-      final tot = List<Money>.filled(12, const Money.zero());
+      final tot = List<Money>.filled(14, const Money.zero());
       var invoices = 0;
       for (final (label, pr) in periods) {
         final s0 = app.reports.financials(pr);
-        final vals = [s0.grossSales, s0.discounts, s0.salesReturns, s0.netSales, s0.cogs, s0.grossProfit, s0.repairProfit, s0.expenses, s0.netOperatingProfit, s0.netCashFromCustomers, s0.nonStockSales, s0.labourOnInvoices];
+        final vals = [s0.grossSales, s0.discounts, s0.salesReturns, s0.netSales, s0.cogs, s0.grossProfit, s0.repairProfit, s0.expenses, s0.netOperatingProfit, s0.netCashFromCustomers, s0.nonStockSales, s0.labourOnInvoices, s0.manualDeductions, s0.adjustedProfit];
         for (var i = 0; i < vals.length; i++) {
           tot[i] = tot[i] + vals[i];
         }
@@ -443,7 +443,7 @@ class ReportBuilder {
       }
       return ExportTable(
         title,
-        [keyLabel, 'Invoices', 'Product Sales (gross)', 'Product Discounts', 'Returns', 'Net Product Sales', 'Cost of Goods', 'Gross Profit', 'Repair Profit', 'Expenses', 'Net Operating Profit', 'Cash Received (net)', 'Non-stock Items (not in profit)', "Labour / Installation (worker's money)", 'Purchases'],
+        [keyLabel, 'Invoices', 'Product Sales (gross)', 'Product Discounts', 'Returns', 'Net Product Sales', 'Cost of Goods', 'Gross Profit', 'Repair Profit', 'Expenses', 'Net Operating Profit', 'Cash Received (net)', 'Non-stock Items (not in profit)', "Labour / Installation (worker's money)", 'Manual Profit Deductions', 'Adjusted Profit', 'Purchases'],
         rows,
         footer: [
           ['Total', invoices, for (final v in tot) _m(v), _m(app.reports.purchaseTotal(r))]
@@ -493,6 +493,12 @@ class ReportBuilder {
           for (final (cat, amt) in s0.expensesByCategory) ['Less: $cat', -_m(amt)],
           ['Total Shop Expenses', -_m(s0.expenses)],
           ['NET OPERATING PROFIT', _m(s0.netOperatingProfit)],
+          ['', null],
+          ['MANUAL PROFIT DEDUCTIONS (owner adjustments, not expenses)', null],
+          ['Original Net Profit', _m(s0.netOperatingProfit)],
+          for (final d in app.profitDeductions.list(from: r.from, to: r.to).reversed) ['Less: ${d.number} ${_two(d.date.day)}-${_two(d.date.month)}-${d.date.year} ${d.reason}', -_m(d.amount)],
+          ['Total Manual Deductions', -_m(s0.manualDeductions)],
+          ['ADJUSTED PROFIT', _m(s0.adjustedProfit)],
           ['', null],
           ['BILLED BUT NOT SHOP PROFIT — for information', null],
           ['Non-stock items billed (screws, clips, accessories; no recorded cost)', _m(s0.nonStockSales)],

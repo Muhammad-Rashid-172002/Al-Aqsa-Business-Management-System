@@ -91,6 +91,10 @@ class _FinancePageState extends ConsumerState<FinancePage> {
         line('Total shop expenses', f.expenses, minus: true),
         Divider(color: c.border),
         line('NET OPERATING PROFIT', f.netOperatingProfit, bold: true, color: f.netOperatingProfit.isNegative ? c.danger : c.accent, note: 'Gross profit + repair profit − expenses'),
+        if (f.manualDeductions.isPositive) ...[
+          line('Manual profit deductions', f.manualDeductions, minus: true, note: "Owner's adjustments (not expenses) • see Dashboard → Monthly Net Profit"),
+          line('ADJUSTED PROFIT', f.adjustedProfit, bold: true, color: f.adjustedProfit.isNegative ? c.danger : c.accent),
+        ],
         const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.all(12),
@@ -184,6 +188,8 @@ class _FinancePageState extends ConsumerState<FinancePage> {
           StatCard(label: 'Gross profit', icon: Icons.trending_up, value: AnimatedMoney(f.grossProfit), tone: f.grossProfit.isNegative ? c.danger : c.accent, caption: 'Before expenses • margin ${(f.marginBp / 100).toStringAsFixed(1)}%'),
           StatCard(label: 'Total expenses', icon: Icons.receipt_long_outlined, value: AnimatedMoney(f.expenses), tone: c.danger),
           StatCard(label: 'Net operating profit', icon: Icons.account_balance, value: AnimatedMoney(f.netOperatingProfit), tone: f.netOperatingProfit.isNegative ? c.danger : c.accent),
+          if (f.manualDeductions.isPositive)
+            StatCard(label: 'Adjusted profit', icon: Icons.savings_outlined, value: AnimatedMoney(f.adjustedProfit), caption: 'After manual deductions of ${f.manualDeductions.format()}', tone: f.adjustedProfit.isNegative ? c.danger : c.accent),
           StatCard(label: 'Cash received (net)', icon: Icons.payments_outlined, value: AnimatedMoney(f.netCashFromCustomers), caption: 'Money actually received'),
           StatCard(label: 'Customers owe (end of period)', icon: Icons.call_received, value: AnimatedMoney(f.customerOutstanding), tone: c.warning),
         ]),

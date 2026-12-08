@@ -64,6 +64,7 @@ const boxLabels = {
   Boxes.categories: 'category',
   Boxes.expenses: 'expense',
   Boxes.labourBills: 'labour bill',
+  Boxes.profitDeductions: 'profit deduction',
   Boxes.employees: 'technician profile',
   Boxes.sales: 'invoices',
   Boxes.purchases: 'purchases',

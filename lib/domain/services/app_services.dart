@@ -18,6 +18,7 @@ import 'catalog_service.dart';
 import 'context.dart';
 import 'customer_statement.dart';
 import 'labour_service.dart';
+import 'profit_deduction_service.dart';
 import 'expense_service.dart';
 import 'inspection_service.dart';
 import 'integrity_service.dart';
@@ -53,6 +54,7 @@ class AppServices {
   late final IntegrityService integrity = IntegrityService(ctx);
   late final SettingsService settings = SettingsService(ctx);
   late final ExpenseService expenses = ExpenseService(ctx);
+  late final ProfitDeductionService profitDeductions = ProfitDeductionService(ctx);
   late final PermanentDeleteService erase = PermanentDeleteService(ctx);
   final BackupService backup;
 

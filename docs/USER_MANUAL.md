@@ -134,6 +134,23 @@ Reports → pick a report → date range → **Excel / CSV / PDF**. Profit is **
 - A bill discount is taken from stock products first, then non-stock items, then labour, so product profit is never overstated and the worker's labour is not cut by the shop's discount.
 - Dashboard "Sales" = products + non-stock items (no labour). "Gross Profit" = stock products only. Customer receivables include labour (the customer owes it). Cash received includes labour collected for workers.
 
+## Stock value on the dashboard
+
+- **Current Stock Value** = saleable stock in the shop at its actual purchase cost. Each purchase batch keeps its own cost; a serial-numbered unit keeps the cost of the batch it came from. Selling price is never used.
+- It goes down by the actual cost of what is sold, returned to the supplier, adjusted down or permanently deleted, and goes up with purchases, opening stock and saleable customer returns.
+- **Faulty & Damaged Stock** is shown separately (faulty = awaiting inspection or repair). Material with technicians is shown in the Current Stock Value caption, not added to it.
+- Non-stock items (screws, clips) and labour are never in stock value.
+- **Total Supplier Payable** changes only with purchases on credit, supplier payments, purchase returns and supplier credits. Selling stock does not reduce it.
+- **Total Stock Quantity** = saleable units (metres included).
+
+## Manual profit deductions (owner)
+
+- Dashboard → **Monthly Net Profit** card shows the month's original net profit, manual deductions and **adjusted profit**. The month is the one the dashboard period ends in.
+- **Deduct Amount**: amount (PKR), date (within that month, not in the future), reason, optional notes. Example: profit Rs 100,000 − deduction Rs 20,000 = adjusted Rs 80,000.
+- **Deductions** button: history with date, number, amount and reason; edit or delete (with confirmation). Deleted ones are kept in history but no longer counted.
+- Same amount and same reason twice in one month asks "Possible duplicate" before saving.
+- Deductions are not expenses: sales, purchases, expenses, supplier payable, customer ledgers and stock never change. Profit & Loss and the Business reports show Original Net Profit, Total Manual Deductions and Adjusted Profit separately; the original net profit is unchanged.
+
 ## Editing a completed invoice (owner)
 
 - Open the invoice (Sales → Invoices, the ⋮ menu → Edit, or the customer's Ledger tab → pencil on a sale) and press **Edit invoice**.

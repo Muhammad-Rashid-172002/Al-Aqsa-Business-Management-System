@@ -300,6 +300,119 @@ class InventoryEngine {
       ctx.store.values(Boxes.stockMovements).where((j) => j['productId'] == productId).map(StockMovement.fromJson).toList()
         ..sort((a, b) => b.at.compareTo(a.at));
 
+  /// Current stock value at actual purchase cost, split by condition.
+  ///
+  /// * Saleable: the unsold remainder of every purchase batch (cost layer),
+  ///   so each batch keeps its own cost and serial units keep the cost of
+  ///   the batch they came from. Sold, supplier-returned, cancelled and
+  ///   permanently deleted stock has no remaining layer and is not counted.
+  /// * With technicians / faulty (awaiting inspection or repair) / damaged:
+  ///   serial units at their own recorded batch cost; other products at the
+  ///   cost carried into that bucket by its stock movements (moving average).
+  /// Non-stock lines and labour never touch stock, so they are never here.
+  StockValueSummary stockValueSummary() =>
+      ctx.derived('stockValueSummary', const [Boxes.costLayers, Boxes.products, Boxes.stockMovements, Boxes.serials], _buildSummary);
+
+  StockValueSummary _buildSummary() {
+    final products = {for (final p in ctx.all(Boxes.products, Product.fromJson)) p.id: p};
+    var saleable = const Money.zero();
+    var saleableQty = const Qty.zero();
+    for (final l in ctx.all(Boxes.costLayers, CostLayer.fromJson)) {
+      if (!l.qtyRemaining.isPositive || !products.containsKey(l.productId)) continue;
+      saleable += l.unitCost.timesQty(l.qtyRemaining);
+      saleableQty += l.qtyRemaining;
+    }
+    const others = [StockBucket.issued, StockBucket.inspection, StockBucket.repairable, StockBucket.damaged];
+    final value = {for (final b in others) b: const Money.zero()};
+    final qty = {for (final b in others) b: const Qty.zero()};
+    final needMoves = <String>{};
+    final serialProducts = <String>{};
+    for (final p in products.values) {
+      for (final b in others) {
+        final q = p.bucket(b);
+        if (!q.isPositive) continue;
+        qty[b] = qty[b]! + q;
+        if (p.requiresSerial) {
+          serialProducts.add(p.id);
+        } else {
+          needMoves.add(p.id);
+        }
+      }
+    }
+    if (serialProducts.isNotEmpty) {
+      const statusBucket = {
+        SerialStatus.issuedToTechnician: StockBucket.issued,
+        SerialStatus.pendingInspection: StockBucket.inspection,
+        SerialStatus.awaitingRepair: StockBucket.repairable,
+        SerialStatus.damaged: StockBucket.damaged,
+      };
+      final counted = <(String, StockBucket), int>{};
+      for (final r in ctx.all(Boxes.serials, SerialRecord.fromJson)) {
+        final b = statusBucket[r.status];
+        if (b == null || !serialProducts.contains(r.productId)) continue;
+        final p = products[r.productId]!;
+        final k = (p.id, b);
+        if ((counted[k] ?? 0) >= p.bucket(b).wholeUnits) continue; // never more units than the bucket holds
+        counted[k] = (counted[k] ?? 0) + 1;
+        value[b] = value[b]! + (r.cost.isZero ? p.purchasePrice : r.cost);
+      }
+      // Units in a bucket without a matching serial record (old data): last purchase price.
+      for (final id in serialProducts) {
+        final p = products[id]!;
+        for (final b in others) {
+          final missing = p.bucket(b).wholeUnits - (counted[(id, b)] ?? 0);
+          if (missing > 0) value[b] = value[b]! + p.purchasePrice.times(missing);
+        }
+      }
+    }
+    if (needMoves.isNotEmpty) {
+      // Not cached by the store (largest box); only this product subset is decoded.
+      final moves = ctx.store
+          .values(Boxes.stockMovements)
+          .where((j) => needMoves.contains(j['productId']) && j['bucket'] != StockBucket.available.name)
+          .map(StockMovement.fromJson)
+          .toList()
+        ..sort((a, b) => a.at.compareTo(b.at));
+      final run = <(String, StockBucket), (int, Money)>{};
+      for (final m0 in moves) {
+        if (!others.contains(m0.bucket)) continue;
+        final p = products[m0.productId]!;
+        final k = (m0.productId, m0.bucket);
+        var (q, v) = run[k] ?? (0, const Money.zero());
+        if (m0.qty.isPositive) {
+          v += m0.value.isPositive
+              ? m0.value
+              : (q > 0 ? v.share(m0.qty.milli, q) : p.purchasePrice.timesQty(m0.qty));
+          q += m0.qty.milli;
+        } else if (m0.qty.isNegative) {
+          final out = -m0.qty.milli;
+          v -= out >= q ? v : v.share(out, q);
+          q = q - out < 0 ? 0 : q - out;
+        }
+        run[k] = (q, v);
+      }
+      for (final id in needMoves) {
+        final p = products[id]!;
+        for (final b in others) {
+          final have = p.bucket(b);
+          if (!have.isPositive) continue;
+          final (q, v) = run[(id, b)] ?? (0, const Money.zero());
+          value[b] = value[b]! + (q == have.milli ? v : (q > 0 ? v.share(have.milli, q) : p.purchasePrice.timesQty(have)));
+        }
+      }
+    }
+    return StockValueSummary(
+      saleable: saleable,
+      saleableQty: saleableQty,
+      withTechnicians: value[StockBucket.issued]!,
+      withTechniciansQty: qty[StockBucket.issued]!,
+      faulty: value[StockBucket.inspection]! + value[StockBucket.repairable]!,
+      faultyQty: qty[StockBucket.inspection]! + qty[StockBucket.repairable]!,
+      damaged: value[StockBucket.damaged]!,
+      damagedQty: qty[StockBucket.damaged]!,
+    );
+  }
+
   /// FIFO valuation of all available stock.
   Money stockValuation({String? productId}) {
     var total = const Money.zero();
@@ -309,4 +422,31 @@ class InventoryEngine {
     }
     return total;
   }
+}
+
+/// Stock at purchase cost, by condition. [saleable] is the "Current Stock
+/// Value" (sellable stock in the shop); the other buckets are kept apart.
+class StockValueSummary {
+  final Money saleable;
+  final Qty saleableQty;
+  final Money withTechnicians;
+  final Qty withTechniciansQty;
+  final Money faulty; // awaiting inspection + awaiting repair
+  final Qty faultyQty;
+  final Money damaged;
+  final Qty damagedQty;
+
+  const StockValueSummary({
+    required this.saleable,
+    required this.saleableQty,
+    required this.withTechnicians,
+    required this.withTechniciansQty,
+    required this.faulty,
+    required this.faultyQty,
+    required this.damaged,
+    required this.damagedQty,
+  });
+
+  Money get faultyAndDamaged => faulty + damaged;
+  Money get total => saleable + withTechnicians + faulty + damaged;
 }

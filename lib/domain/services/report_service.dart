@@ -8,6 +8,7 @@ import '../models/json_utils.dart';
 import '../models/operations.dart';
 import '../models/party.dart';
 import '../models/product.dart';
+import '../models/profit_deduction.dart';
 import 'context.dart';
 import 'inventory_engine.dart';
 import 'party_service.dart';
@@ -108,6 +109,7 @@ class FinancialSummary {
   final Money labourOnInvoices; // labour / installation lines: worker's money
   final Money invoicedTotal; // everything billed on shop invoices
   final LabourBillTotals labourBills; // separate labour bills (worker's)
+  final Money manualDeductions; // owner's manual profit deductions (not expenses)
   const FinancialSummary({
     required this.range,
     required this.invoiceCount,
@@ -128,6 +130,7 @@ class FinancialSummary {
     this.labourOnInvoices = const Money.zero(),
     this.invoicedTotal = const Money.zero(),
     this.labourBills = const LabourBillTotals(),
+    this.manualDeductions = const Money.zero(),
   });
 
   /// Net sales of shop stock products (the profit base).
@@ -135,6 +138,10 @@ class FinancialSummary {
   Money get grossProfit => netSales - cogs;
   Money get repairProfit => repairCharges - repairPartsCost;
   Money get netOperatingProfit => grossProfit + repairProfit - expenses;
+
+  /// Net operating profit less the owner's manual deductions. The original
+  /// [netOperatingProfit] is unchanged; deductions are subtracted only here.
+  Money get adjustedProfit => netOperatingProfit - manualDeductions;
   Money get netCashFromCustomers => cashReceived - refundsPaid;
 
   /// Gross margin in basis points of net sales.
@@ -278,6 +285,7 @@ class ReportService {
       labourOnInvoices: Money.sum(sales.map((x) => x.labourRevenue)),
       invoicedTotal: Money.sum(sales.map((x) => x.total)),
       labourBills: labourBills(r),
+      manualDeductions: Money.sum(ctx.all(Boxes.profitDeductions, ProfitDeduction.fromJson).where((d) => !d.deleted && r.contains(d.date)).map((d) => d.amount)),
     );
   }
 
