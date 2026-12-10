@@ -496,7 +496,7 @@ class ReportBuilder {
           ['', null],
           ['MANUAL PROFIT DEDUCTIONS (owner adjustments, not expenses)', null],
           ['Original Net Profit', _m(s0.netOperatingProfit)],
-          for (final d in app.profitDeductions.list(from: r.from, to: r.to).reversed) ['Less: ${d.number} ${_two(d.date.day)}-${_two(d.date.month)}-${d.date.year} ${d.reason}', -_m(d.amount)],
+          for (final d in app.profitDeductions.list(from: r.from, to: r.to).reversed) ['Less: ${d.number} for ${_two(d.month.month)}-${d.month.year} (entered ${_two(d.date.day)}-${_two(d.date.month)}-${d.date.year}) ${d.reason}', -_m(d.amount)],
           ['Total Manual Deductions', -_m(s0.manualDeductions)],
           ['ADJUSTED PROFIT', _m(s0.adjustedProfit)],
           ['', null],

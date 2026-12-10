@@ -162,3 +162,34 @@ Dependency-fix run, from your `verify_logs/` on 16 Nov (read by the developer fr
 
 ## 4. Still unverified (needs real hardware)
 Thermal printer (80/58 mm) output and cutter, label printer, barcode scanner input in POS, USB backup drive, Windows installer, and the Windows build itself — see RELEASE_CHECKLIST.md.
+
+- Thermal receipt readability (58/80 mm): cause found - receipts print 1:1 (Windows plugin renders the PDF page at printer DPI, no scaling), so the small text came from the layout itself: body 7.5 pt (58) / 8.5 pt (80), secondary text 6.5-7 pt, TOTAL the same size as body, contact number in teal (prints as grey dots). Fixed in `_thermalInvoice` only: body 9.5 / 10.5 pt, smallest text 8.5 / 9.5 pt, GRAND TOTAL 13 / 15 pt, BALANCE DUE 12 / 13 pt, PAID 10.5 / 11.5 pt, all black, line spacing 1.5 pt, item spacing 5 pt; amounts never break across lines (big totals go label-above-amount when they would not fit, measured with the bold font). Margins and the 297 mm pagination unchanged. Checked with pdfplumber/pdftotext on short, 30-line, Rs 25 lakh and 200 mm-driver receipts for both widths: all items and totals present, all text inside 5-53 mm (58) / 4-76 mm (80). A4 invoice renders pixel-identical. Full pure-Dart suite 171/171; analyze clean (3.41.6). Not yet printed on a real thermal printer.
+- Profit deductions by profit month (`test/profit_deduction_month_test.dart`, 6 tests, passed here): Nov deduction of Rs 20,000 entered 5 Dec -> Nov 100,000 -> 80,000, Dec 30,000 unchanged (also "This month"), payable/receivable/stock/sales/ledger unchanged; Nov P&L shows "for 11-2026 (entered 05-12-2026)", Dec P&L none; monthly/daily business reports count it once (daily on 1 Nov, not on 5 Dec); any past month/year or current month allowed, future month or entry date refused; edit moves Nov -> Oct -> Nov with history, delete restores Nov; duplicates per profit month; old records without a month keep the month of their date; Hive restart months later keeps both dates. Existing 6 deduction tests still pass. Full pure-Dart suite 177/177; analyze clean (3.41.6). `test/profit_deduction_ui_test.dart` gained a "previous month" widget test: not run (Mac only).
+- Automatic thermal printing (`test/auto_print_test.dart`, 3 tests, passed here). App code had no bulk print, queue, listener or start-up print; the only automatic path was POS `_afterSale`. Old receipts printing together comes from the Windows print queue: jobs sent while the printer is offline/paused, or left open by the printing plugin (on CreateDC/PDF-load failure it never reports completion), stay in the spooler and print together later; failures also opened the print dialog (a second job). Fix: new `AutoPrintService` (only a sale completed in this app run within 2 minutes, taken once; switch on; 58/80 mm; printed ids saved so never twice), `autoPrintReceipt` (no job to an offline/paused printer, no dialog, no retry, 30 s timeout), manual quick print ignores a second click while sending and never re-sends after a timeout. Scenarios A-F: A 10 sales OFF = 0 jobs; B switch ON = 0 jobs (old sales refused); C 1 new = 1 job; D 5 new = 5 jobs, each once; E OFF + new = 0; F Hive restart with switch ON = 0 historical, new sale after restart = 1. Also: edited invoice, held bill, A4 format, double trigger, failed job, 5-minute-old sale = 0 extra jobs. Full pure-Dart suite 180/180; analyze clean (3.41.6). Not yet tested with a real Windows printer.
+
+## Thermal receipt readability (9 Dec 2026)
+
+Only `lib/printing/pdf_docs.dart` changed (`RollType` sizes and `_thermalInvoice`). A4, AutoPrintService, print_actions, POS and accounting code are not changed.
+
+| | 58mm before | 58mm after | 80mm before | 80mm after |
+|---|---|---|---|---|
+| Body (items, qty x rate, amounts) | 9.5 | 10 | 10.5 | 11 |
+| Smallest text | 8.5 | 9 | 9.5 | 10 |
+| Shop name | 14 | 15 | 16 | 17 |
+| PAID | 10.5 | 11 | 11.5 | 12 |
+| BALANCE DUE | 12 | 12.5 | 13 | 14 |
+| GRAND TOTAL | 13 | 14 | 15 | 15 |
+
+- Customer and Mobile are bold; there is a new ITEM / AMOUNT heading row; items have a little more spacing.
+- A label and its amount share a line only when the font metrics say both fit; otherwise the amount moves to its own right-aligned line, so a number is never split.
+- Results in this environment (pure Dart):
+  - thermal receipt test 1/1;
+  - auto-print tests 3/3;
+  - full suite 180/180;
+  - dart analyze has no issues (3.41.6 and 3.50).
+- Sample PDFs: short (2 items), long (30 items with long names, discounts, labour and non-stock), and a large-amount bill, for 58 and 80mm.
+  - All items and totals are present.
+  - Text stays within 5–53mm / 4–76mm.
+  - No numbers are broken.
+  - A4 PDF is pixel-identical to before.
+- Not yet tested on a real thermal printer or on Windows.

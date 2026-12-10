@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
@@ -657,16 +659,17 @@ class _PosPageState extends ConsumerState<PosPage> {
             ? null
             : app.parties.byId(PartyKind.customer, sale.customerId!);
     final paper = paperFromSetting(st.receiptFormat);
-    if (st.autoPrintReceipt && (st.printerName ?? '').isNotEmpty) {
-      final bytes = await invoicePdf(
-        st,
-        sale,
-        customer: customer,
-        paper: paper,
-        cashier: cashier,
-      );
-      if (mounted) await quickPrint(context, st, bytes, name: sale.number);
-    }
+    // Automatic receipt: only this just-completed sale, at most once (the
+    // service decides). Not awaited, so a slow printer never holds the POS.
+    unawaited(app.autoPrint.handleCompleted(sale, () async {
+      if ((st.printerName ?? '').isEmpty) {
+        if (mounted) _toast('Receipt not printed automatically: choose a quick-print printer in Settings.', error: true);
+        return false;
+      }
+      final bytes = await invoicePdf(st, sale, customer: customer, paper: paper, cashier: cashier);
+      if (!mounted) return false;
+      return autoPrintReceipt(context, st, bytes, name: sale.number);
+    }));
     if (!mounted) return;
     await showDialog<void>(
       context: context,

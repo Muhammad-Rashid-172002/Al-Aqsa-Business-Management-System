@@ -18,6 +18,7 @@ import 'catalog_service.dart';
 import 'context.dart';
 import 'customer_statement.dart';
 import 'labour_service.dart';
+import 'auto_print_service.dart';
 import 'profit_deduction_service.dart';
 import 'expense_service.dart';
 import 'inspection_service.dart';
@@ -55,6 +56,7 @@ class AppServices {
   late final SettingsService settings = SettingsService(ctx);
   late final ExpenseService expenses = ExpenseService(ctx);
   late final ProfitDeductionService profitDeductions = ProfitDeductionService(ctx);
+  late final AutoPrintService autoPrint = AutoPrintService(ctx, sales);
   late final PermanentDeleteService erase = PermanentDeleteService(ctx);
   final BackupService backup;
 

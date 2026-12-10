@@ -285,7 +285,8 @@ class ReportService {
       labourOnInvoices: Money.sum(sales.map((x) => x.labourRevenue)),
       invoicedTotal: Money.sum(sales.map((x) => x.total)),
       labourBills: labourBills(r),
-      manualDeductions: Money.sum(ctx.all(Boxes.profitDeductions, ProfitDeduction.fromJson).where((d) => !d.deleted && r.contains(d.date)).map((d) => d.amount)),
+      // Each deduction counts in the period holding the first day of its profit month.
+      manualDeductions: Money.sum(ctx.all(Boxes.profitDeductions, ProfitDeduction.fromJson).where((d) => !d.deleted && r.contains(d.month)).map((d) => d.amount)),
     );
   }
 

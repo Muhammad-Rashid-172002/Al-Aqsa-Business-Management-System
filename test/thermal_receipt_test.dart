@@ -44,6 +44,21 @@ void main() {
       SaleItem.custom(kind: SaleLineKind.service, name: 'CCTV Installation Labour', qty: q(1), unitPrice: rs(3000), unit: 'job', worker: 'Aslam'),
     ], invoiceDiscount: rs(250)).copyWith(paidAtSale: rs(5000)));
 
+    // Big amounts (solar system): GRAND TOTAL / BALANCE DUE must still print whole.
+    final inv = await env.product('Solar Hybrid Inverter 10kW with Lithium Battery Bank', cost: 900000, price: 1250000);
+    await app.purchases.create(supplierId: sup.id, date: env.clock.now, lines: [PurchaseLineInput(productId: inv.id, qty: q(2), unitCost: rs(900000))]);
+    final big = await app.sales.complete(app.sales.newDraft().copyWith(customerId: c.id, customerName: c.name, items: [
+      app.sales.lineFor(env.reload(inv.id), qty: q(2)),
+    ]).copyWith(paidAtSale: rs(300000)));
+
+    // Readable type: nothing on a roll receipt is smaller than 8.5 pt (58 mm)
+    // or 9.5 pt (80 mm), and the totals are larger than the body text.
+    for (final t in [RollType.thermal58, RollType.thermal80]) {
+      expect(t.small >= 8.5 && t.body >= 9.5, isTrue);
+      expect(t.paid > t.body && t.balance > t.paid && t.grand > t.balance, isTrue);
+    }
+    expect(RollType.thermal80.body > RollType.thermal58.body, isTrue);
+
     for (final paper in [PaperKind.thermal80, PaperKind.thermal58]) {
       final mm = paper == PaperKind.thermal58 ? 58.0 : 80.0;
       final s = await invoicePdf(app.ctx.settings, short, paper: paper);
@@ -91,12 +106,14 @@ void main() {
       if (out != null) {
         await File('$out/short_${paper.name}.pdf').writeAsBytes(s);
         await File('$out/long_${paper.name}.pdf').writeAsBytes(l);
+        await File('$out/big_${paper.name}.pdf').writeAsBytes(await invoicePdf(app.ctx.settings, big, customer: c, paper: paper));
       }
     }
 
     // A4 is not a roll and is unchanged.
     final a4 = await invoicePdf(app.ctx.settings, long, customer: c);
     expect(rollReceipts[a4], isNull);
+    if (out != null) await File('$out/a4_long.pdf').writeAsBytes(a4);
     expect(identical(await layoutRollForPrinter(a4, PdfPageFormat.a4), a4), isTrue);
   });
 }

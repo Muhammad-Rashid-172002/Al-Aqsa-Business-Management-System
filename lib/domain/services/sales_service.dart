@@ -201,7 +201,21 @@ class SalesService {
     }
     ctx.audit(uow, 'complete', 'sale', id, '$number ${total.format()}${approvedBy != null ? ' credit approved by $approvedBy' : ''}');
     await uow.commit();
+    _justCompleted[id] = ctx.now();
     return sale;
+  }
+
+  // Sales completed in this run of the app, kept in memory only (empty after
+  // a restart). Automatic printing may print a sale only by taking it from
+  // here, once: old, edited or reloaded invoices are never in this list.
+  final _justCompleted = <String, DateTime>{};
+
+  /// True once for a sale this app run has just completed (within
+  /// [maxAge]); every later call, and every other sale, gets false.
+  bool takeJustCompleted(String saleId, {Duration maxAge = const Duration(minutes: 2)}) {
+    final at = _justCompleted.remove(saleId);
+    _justCompleted.removeWhere((_, t) => ctx.now().difference(t) > maxAge);
+    return at != null && ctx.now().difference(at) <= maxAge;
   }
 
   // ── Billing presets (frequently used non-stock items and services) ──

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -113,30 +114,98 @@ Future<void> printWithDialog(BuildContext context, Uint8List bytes, {required St
   }
 }
 
-/// Prints straight to the printer chosen in Settings (e.g. the thermal printer).
+/// How long a print job may take to be handed to Windows before the app
+/// stops waiting. The job is never sent again after this (no duplicates).
+const printConfirmTimeout = Duration(seconds: 30);
+
+// Documents being sent right now (by name): a second click while a job is
+// on its way is ignored instead of sending the same document twice.
+final _sending = <String>{};
+
+Future<bool> _send(Printer printer, Uint8List bytes, String name) async {
+  final roll = rollReceipts[bytes];
+  final ok = roll != null
+      ? await Printing.directPrintPdf(printer: printer, onLayout: _layoutFor(bytes), name: name, format: roll.paper, usePrinterSettings: false, forceCustomPrintPaper: true)
+      : await Printing.directPrintPdf(printer: printer, onLayout: (_) async => bytes, name: name, usePrinterSettings: true);
+  return ok;
+}
+
+Future<Printer?> _settingsPrinter(AppSettings st) async {
+  final printers = await Printing.listPrinters();
+  return printers.where((p) => p.name == st.printerName || p.url == st.printerName).firstOrNull;
+}
+
+/// Prints straight to the printer chosen in Settings (e.g. the thermal
+/// printer), when the user presses a Print button. Only [bytes] is printed.
 Future<bool> quickPrint(BuildContext context, AppSettings st, Uint8List bytes, {required String name}) async {
+  if (!_sending.add(name)) {
+    if (context.mounted) showToast(context, '$name is already being sent to the printer.');
+    return false;
+  }
   try {
-    final printers = await Printing.listPrinters();
-    final target = printers.where((p) => p.name == st.printerName || p.url == st.printerName).toList();
-    if (target.isEmpty) {
+    final target = await _settingsPrinter(st);
+    if (target == null) {
       if (context.mounted) showToast(context, 'Printer "${st.printerName}" is not connected. Opening the print dialog instead.', error: true);
       if (context.mounted) await printWithDialog(context, bytes, name: name);
       return false;
     }
-    final roll = rollReceipts[bytes];
-    final ok = roll != null
-        ? await Printing.directPrintPdf(printer: target.first, onLayout: _layoutFor(bytes), name: name, format: roll.paper, usePrinterSettings: false, forceCustomPrintPaper: true)
-        : await Printing.directPrintPdf(printer: target.first, onLayout: (_) async => bytes, name: name, usePrinterSettings: true);
-    if (context.mounted && ok) showToast(context, 'Sent to ${target.first.name}');
+    if (!target.isAvailable) {
+      // Windows would hold the job and print it later, together with any
+      // others: the user chooses in the dialog instead.
+      if (context.mounted) showToast(context, 'Printer "${target.name}" is offline or paused. Opening the print dialog instead.', error: true);
+      if (context.mounted) await printWithDialog(context, bytes, name: name);
+      return false;
+    }
+    final ok = await _send(target, bytes, name).timeout(printConfirmTimeout);
+    if (context.mounted && ok) showToast(context, 'Sent to ${target.name}');
     if (!ok && context.mounted) {
       // The driver refused the job (for example the paper size): never fail silently.
-      showToast(context, 'Printer "${target.first.name}" did not accept the job. Opening the print dialog instead.', error: true);
+      showToast(context, 'Printer "${target.name}" did not accept the job. Opening the print dialog instead.', error: true);
       await printWithDialog(context, bytes, name: name);
     }
     return ok;
+  } on TimeoutException {
+    // The job may still be in the Windows print queue: not sent again.
+    if (context.mounted) showToast(context, 'The printer did not confirm $name. Check the Windows print queue before printing it again.', error: true);
+    return false;
   } catch (e) {
     if (context.mounted) showToast(context, 'Could not print: $e', error: true);
     return false;
+  } finally {
+    _sending.remove(name);
+  }
+}
+
+/// Automatic receipt after a sale (see AutoPrintService, which decides
+/// whether this sale may print at all). Sends [bytes] once to the Settings
+/// printer, or nothing: no print dialog, no retry, and nothing is sent to an
+/// offline or paused printer (Windows would keep such jobs and print them
+/// all later). Any problem is shown; the receipt can be printed by hand.
+Future<bool> autoPrintReceipt(BuildContext context, AppSettings st, Uint8List bytes, {required String name}) async {
+  if (!_sending.add(name)) return false;
+  try {
+    final target = await _settingsPrinter(st);
+    if (target == null) {
+      if (context.mounted) showToast(context, 'Receipt $name not printed: printer "${st.printerName}" is not connected.', error: true);
+      return false;
+    }
+    if (!target.isAvailable) {
+      if (context.mounted) showToast(context, 'Receipt $name not printed: "${target.name}" is offline or paused. Nothing was queued; print it from the invoice when the printer is ready.', error: true);
+      return false;
+    }
+    final ok = await _send(target, bytes, name).timeout(printConfirmTimeout);
+    if (context.mounted) {
+      showToast(context, ok ? 'Receipt $name sent to ${target.name}' : 'Receipt $name: printer "${target.name}" did not accept the job.', error: !ok);
+    }
+    return ok;
+  } on TimeoutException {
+    if (context.mounted) showToast(context, 'Receipt $name: the printer did not confirm. Check the Windows print queue before printing it again.', error: true);
+    return false;
+  } catch (e) {
+    if (context.mounted) showToast(context, 'Receipt $name not printed: $e', error: true);
+    return false;
+  } finally {
+    _sending.remove(name);
   }
 }
 

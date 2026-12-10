@@ -143,13 +143,22 @@ Reports → pick a report → date range → **Excel / CSV / PDF**. Profit is **
 - **Total Supplier Payable** changes only with purchases on credit, supplier payments, purchase returns and supplier credits. Selling stock does not reduce it.
 - **Total Stock Quantity** = saleable units (metres included).
 
+## Automatic receipt printing
+
+- Settings → Printer: "Print receipt automatically after each sale" prints only the receipt of the sale you just completed, once, to the quick-print printer, and only for 58 / 80 mm receipts (A4 is never printed automatically).
+- Turning the switch on prints nothing. Earlier invoices, edited invoices, held bills and invoices opened in Sales history never print by themselves, also after restarting the app.
+- If the printer is offline or paused, the receipt is not sent (Windows would otherwise keep it and print it later with others); a message says so. Print it from the invoice when the printer is ready.
+- If the printer does not confirm within 30 seconds the app does not send it again; check the Windows print queue first.
+- Manual printing is unchanged: open an invoice and press Print to print only that invoice.
+
 ## Manual profit deductions (owner)
 
-- Dashboard → **Monthly Net Profit** card shows the month's original net profit, manual deductions and **adjusted profit**. The month is the one the dashboard period ends in.
-- **Deduct Amount**: amount (PKR), date (within that month, not in the future), reason, optional notes. Example: profit Rs 100,000 − deduction Rs 20,000 = adjusted Rs 80,000.
-- **Deductions** button: history with date, number, amount and reason; edit or delete (with confirmation). Deleted ones are kept in history but no longer counted.
-- Same amount and same reason twice in one month asks "Possible duplicate" before saving.
-- Deductions are not expenses: sales, purchases, expenses, supplier payable, customer ledgers and stock never change. Profit & Loss and the Business reports show Original Net Profit, Total Manual Deductions and Adjusted Profit separately; the original net profit is unchanged.
+- Dashboard → **Monthly Net Profit** card shows, for the chosen month, the **Original Net Profit**, **Total Manual Deductions** and **Adjusted Net Profit** (original − deductions of that month). It starts on the dashboard period's month; use the arrows or the Month / Year boxes to see any earlier month, including months that have ended.
+- **Deduct Amount** form: Deduction Amount (PKR), **Deduction Entry Date** (the day you record it, defaults to today), **Apply to Profit Month** (any earlier month or the current month), Reason / Description, Notes (optional). Example: on 5 December choose November 2026 and enter Rs 20,000 → November 100,000 becomes 80,000; December is not changed.
+- **Deductions** button: the month's deductions with number, profit month, entry date, amount and reason; edit (including moving it to another month) or delete with confirmation; "Show deleted deductions" and the clock icon show the full change history. "Months with deductions" jumps to those months.
+- Same amount and same reason twice for the same profit month asks "Possible duplicate" before saving.
+- Deductions are not expenses: sales, purchases, expenses, stock, supplier and customer records never change. In reports a deduction counts once, in its profit month (on the 1st of that month in daily/weekly reports); Profit & Loss lists each one with its month and entry date.
+- Deductions saved before this version keep the month of their date.
 
 ## Editing a completed invoice (owner)
 

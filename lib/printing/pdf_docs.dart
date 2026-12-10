@@ -381,60 +381,143 @@ Future<Uint8List> _rollPdf({
   return bytes;
 }
 
+/// Type sizes for roll receipts. Receipts print 1:1 (the Windows printing
+/// plugin renders each PDF page at the printer's own DPI with no scaling),
+/// so these point sizes are the printed sizes. They are chosen against the
+/// printers' own receipt font (about 32 characters per line on 58 mm and 48
+/// on 80 mm): body text is a little larger than that, never smaller.
+class RollType {
+  final double body; // labels, quantities, rates, line amounts
+  final double small; // address, S/N, footer, "continued" notes (smallest on the receipt)
+  final double shop; // shop name
+  final double paid; // PAID row
+  final double balance; // BALANCE DUE row
+  final double grand; // GRAND TOTAL row
+  const RollType({required this.body, required this.small, required this.shop, required this.paid, required this.balance, required this.grand});
+  static const thermal58 = RollType(body: 10, small: 9, shop: 15, paid: 11, balance: 12.5, grand: 14);
+  static const thermal80 = RollType(body: 11, small: 10, shop: 17, paid: 12, balance: 14, grand: 15);
+  static RollType of(PaperKind paper) => paper == PaperKind.thermal58 ? thermal58 : thermal80;
+}
+
 Future<Uint8List> _thermalInvoice(AppSettings st, Sale sale, PaperKind paper, {String cashier = '', Money? paid, Party? customer}) async {
   final paidSoFar = paid ?? sale.paidAtSale;
   final remaining = sale.total - paidSoFar;
   final width = paper == PaperKind.thermal58 ? 58.0 : 80.0;
-  final fs = paper == PaperKind.thermal58 ? 7.5 : 8.5;
-  pw.TextStyle ts({bool bold = false, double? size}) => pw.TextStyle(fontSize: size ?? fs, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal);
-  // Label on the left, value on the right; a long value (customer name,
-  // amount) wraps inside its share of the width instead of running off.
-  pw.Widget row(String a, String b, {bool bold = false}) => pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-        pw.Expanded(flex: 5, child: pw.Text(ascii(a), style: ts(bold: bold))),
-        pw.SizedBox(width: 3),
-        pw.Expanded(flex: 5, child: pw.Text(ascii(b), textAlign: pw.TextAlign.right, style: ts(bold: bold))),
-      ]);
-  pw.Widget dashed() => pw.Divider(borderStyle: pw.BorderStyle.dashed, height: 8);
+  final t = RollType.of(paper);
+  // Solid black only: thermal heads print colours and greys as thin dots.
+  pw.TextStyle ts({bool bold = false, double? size}) =>
+      pw.TextStyle(fontSize: size ?? t.body, lineSpacing: 1.5, color: PdfColors.black, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal);
+  pw.Widget gap(double pt) => pw.SizedBox(height: pt);
+  final regularFont = PdfFont.helvetica(PdfDocument());
+  final boldFont = PdfFont.helveticaBold(PdfDocument());
+  final amountRoom = (width - 2 * rollSideMarginMm(paper) - 4) * PdfPageFormat.mm; // 4 mm spare for wider printer margins
+  double fontWidth(String x, double size, {bool bold = false}) => (bold ? boldFont : regularFont).stringMetrics(ascii(x)).advanceWidth * size;
+  // Label and a text value (customer name, invoice no.): both wrap in their
+  // own share of the width, nothing runs past the margin.
+  pw.Widget row(String a, String b, {bool bold = false}) => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(vertical: 1),
+        child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+          pw.Expanded(flex: 4, child: pw.Text(ascii(a), style: ts(bold: bold))),
+          pw.SizedBox(width: 4),
+          pw.Expanded(flex: 7, child: pw.Text(ascii(b), textAlign: pw.TextAlign.right, style: ts(bold: bold))),
+        ]),
+      );
+  // Label and an amount on one line when both fit (measured with the fonts);
+  // otherwise the label on its own line and the amount below it, right-
+  // aligned. The amount keeps its natural width: a number is never wrapped.
+  pw.Widget amount(String a, String b, {bool boldLabel = false, bool boldValue = true, double? size}) {
+    final sz = size ?? t.body;
+    final fits = fontWidth(a, sz, bold: boldLabel) + 4 + fontWidth(b, sz, bold: boldValue) <= amountRoom;
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 1.2),
+      child: fits
+          ? pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+              pw.Expanded(child: pw.Text(ascii(a), style: ts(bold: boldLabel, size: size))),
+              pw.SizedBox(width: 4),
+              pw.Text(ascii(b), style: ts(bold: boldValue, size: size)),
+            ])
+          : pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+              pw.Text(ascii(a), style: ts(bold: boldLabel, size: size)),
+              pw.Text(ascii(b), textAlign: pw.TextAlign.right, style: ts(bold: boldValue, size: size)),
+            ]),
+    );
+  }
+  // A big total (GRAND TOTAL, PAID, BALANCE DUE): bold label and amount,
+  // stacked by [amount] when they do not fit on one line.
+  pw.Widget big(String a, String b, double size) => amount(a, b, boldLabel: true, size: size);
+
+  pw.Widget dashed() => pw.Divider(borderStyle: pw.BorderStyle.dashed, height: 9, thickness: 0.8, color: PdfColors.black);
+  pw.Widget solid() => pw.Divider(height: 5, thickness: 1.4, color: PdfColors.black);
   final h = PdfHelper(st);
+  final person = st.contactPerson.trim();
+  final phone = st.contactPhone.trim();
+  // Thermal contact: person and number on their own centred lines, in black,
+  // so neither is pushed past the 48 / 72 mm printable width.
+  pw.Widget contact() {
+    final number = pw.Row(mainAxisSize: pw.MainAxisSize.min, crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
+      h.waIcon(t.body + 1),
+      pw.SizedBox(width: 3),
+      pw.Text(ascii(phone), style: ts(bold: true)),
+    ]);
+    final link = h.waLink;
+    return pw.Column(children: [
+      if (person.isNotEmpty) pw.Text(ascii('Contact: $person'), textAlign: pw.TextAlign.center, style: ts(bold: true, size: t.small)),
+      if (phone.isNotEmpty) pw.Padding(padding: const pw.EdgeInsets.only(top: 1), child: link == null ? number : pw.UrlLink(destination: link, child: number)),
+    ]);
+  }
+
   List<pw.Widget> blocks() => [
-        pw.Text(ascii(st.businessName), textAlign: pw.TextAlign.center, style: ts(bold: true, size: fs + 4)),
-        if (st.address.isNotEmpty) pw.Text(ascii(st.address), textAlign: pw.TextAlign.center, style: ts(size: fs - 1)),
-        if (st.phone.isNotEmpty) pw.Text(ascii(st.phone), textAlign: pw.TextAlign.center, style: ts(size: fs - 1)),
-        if (h.hasContact)
-          pw.Padding(padding: const pw.EdgeInsets.only(top: 2), child: pw.Center(child: h.contactLine(fontSize: fs, align: pw.MainAxisAlignment.center))),
+        pw.Text(ascii(st.businessName), textAlign: pw.TextAlign.center, style: ts(bold: true, size: t.shop)),
+        if (st.address.isNotEmpty) pw.Text(ascii(st.address), textAlign: pw.TextAlign.center, style: ts(size: t.small)),
+        if (st.phone.isNotEmpty) pw.Text(ascii(st.phone), textAlign: pw.TextAlign.center, style: ts(size: t.small)),
+        if (h.hasContact) pw.Padding(padding: const pw.EdgeInsets.only(top: 2), child: contact()),
         dashed(),
         row('Invoice', sale.number, bold: true),
-        row('Date', _dt.format(sale.date)),
-        if (sale.edited) row('Revised', _dt.format(sale.edits.last.at)),
-        row('Customer', sale.customerName),
-        if (customer != null && customer.phone.isNotEmpty) row('Mobile', customer.phone),
+        amount('Date', _dt.format(sale.date), boldValue: false),
+        if (sale.edited) amount('Revised', _dt.format(sale.edits.last.at), boldValue: false),
+        row('Customer', sale.customerName, bold: true),
+        if (customer != null && customer.phone.isNotEmpty) row('Mobile', customer.phone, bold: true),
         if (cashier.isNotEmpty) row('Cashier', cashier),
-        if (sale.status == DocStatus.cancelled) pw.Text('*** CANCELLED ***', textAlign: pw.TextAlign.center, style: ts(bold: true, size: fs + 1)),
+        if (sale.status == DocStatus.cancelled) pw.Text('*** CANCELLED ***', textAlign: pw.TextAlign.center, style: ts(bold: true, size: t.balance)),
         dashed(),
+        pw.Row(children: [
+          pw.Expanded(child: pw.Text('ITEM', style: ts(bold: true, size: t.small))),
+          pw.Text('AMOUNT', style: ts(bold: true, size: t.small)),
+        ]),
+        pw.Divider(height: 7, thickness: 0.8, color: PdfColors.black),
         // One block per item: an item is never split across pages.
         for (var k = 0; k < sale.items.length; k++)
           pw.Padding(
-            padding: const pw.EdgeInsets.only(bottom: 2),
+            padding: const pw.EdgeInsets.only(bottom: 6),
             child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
               pw.Text(ascii('${k + 1}. ${_lineName(sale.items[k])}'), style: ts(bold: true)),
-              row('  ${sale.items[k].qty.format()} x ${money(sale.items[k].unitPrice, st)}', money(sale.items[k].gross, st)),
-              if (!sale.items[k].discount.isZero) row('  Discount', '- ${money(sale.items[k].discount, st)}'),
-              if (sale.items[k].serials.isNotEmpty) pw.Text(ascii('  S/N: ${sale.items[k].serials.map(SerialRecord.displayOf).join(', ')}'), style: ts(size: fs - 1)),
+              amount('   ${sale.items[k].qty.format()} x ${money(sale.items[k].unitPrice, st)}', money(sale.items[k].gross, st)),
+              if (!sale.items[k].discount.isZero) amount('   Discount', '- ${money(sale.items[k].discount, st)}', boldValue: false),
+              if (sale.items[k].serials.isNotEmpty) pw.Text(ascii('   S/N: ${sale.items[k].serials.map(SerialRecord.displayOf).join(', ')}'), style: ts(size: t.small)),
             ]),
           ),
-        // Totals and payment kept together.
+        // Totals up to GRAND TOTAL in one block, payment in the next: each
+        // is printed whole (never split), and both still fit a short driver page.
         pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
           dashed(),
-          row('Items', '${sale.items.length}'),
-          row('Subtotal', money(sale.subtotal - sale.lineDiscounts, st)),
-          if (!sale.invoiceDiscount.isZero) row('Bill discount', '- ${money(sale.invoiceDiscount, st)}'),
-          row('TOTAL', money(sale.total, st), bold: true),
-          row(paid == null ? 'Paid (${sale.method.label})' : 'Paid to date', money(paidSoFar, st)),
-          if (remaining.isPositive) row('Balance due', money(remaining, st), bold: true),
-          if (remaining.isNegative) row('Paid in excess', money(-remaining, st)),
+          amount('Items', '${sale.items.length}', boldValue: false),
+          amount('Subtotal', money(sale.subtotal - sale.lineDiscounts, st)),
+          if (!sale.invoiceDiscount.isZero) amount('Bill discount', '- ${money(sale.invoiceDiscount, st)}'),
+          gap(2),
+          solid(),
+          big('GRAND TOTAL', money(sale.total, st), t.grand),
+          solid(),
+        ]),
+        pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+          gap(2),
+          big(paid == null ? 'PAID (${sale.method.label})' : 'PAID TO DATE', money(paidSoFar, st), t.paid),
+          if (remaining.isNegative)
+            big('PAID IN EXCESS', money(-remaining, st), t.paid)
+          else
+            big('BALANCE DUE', money(remaining, st), t.balance),
           dashed(),
         ]),
-        if (st.receiptFooter.trim().isNotEmpty) pw.Text(ascii(st.receiptFooter.trim()), textAlign: pw.TextAlign.center, style: ts(size: fs - 0.5)),
+        if (st.receiptFooter.trim().isNotEmpty) pw.Text(ascii(st.receiptFooter.trim()), textAlign: pw.TextAlign.center, style: ts(size: t.small)),
         // Feed past the tear bar / cutter so the last line is not cut.
         pw.SizedBox(height: 10 * PdfPageFormat.mm),
       ];
@@ -443,8 +526,8 @@ Future<Uint8List> _thermalInvoice(AppSettings st, Sale sale, PaperKind paper, {S
     widthMm: width,
     sideMm: rollSideMarginMm(paper),
     blocks: blocks,
-    continuedTop: (p) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 3), child: pw.Text(ascii('${sale.number} - continued (part $p)'), textAlign: pw.TextAlign.center, style: ts(bold: true, size: fs - 0.5))),
-    continuedBottom: pw.Padding(padding: const pw.EdgeInsets.only(top: 3), child: pw.Text('- continued on next part -', textAlign: pw.TextAlign.center, style: ts(size: fs - 1))),
+    continuedTop: (p) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 4), child: pw.Text(ascii('${sale.number} - continued (part $p)'), textAlign: pw.TextAlign.center, style: ts(bold: true, size: t.small))),
+    continuedBottom: pw.Padding(padding: const pw.EdgeInsets.only(top: 4), child: pw.Text('- continued on next part -', textAlign: pw.TextAlign.center, style: ts(size: t.small))),
   );
 }
 

@@ -92,4 +92,51 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(env.dispose);
   });
+
+  testWidgets('deduct from the previous month: entered today, applied to February; March unchanged', (tester) async {
+    final env = (await tester.runAsync(TestEnv.create))!; // clock: 10 March 2026
+    await tester.runAsync(() async {
+      final p = await env.product('Solar Inverter', cost: 50000, price: 150000);
+      final sup = await env.supplier();
+      env.clock.now = DateTime(2026, 2, 20, 11);
+      await env.app.purchases.create(supplierId: sup.id, date: env.clock.now, lines: [PurchaseLineInput(productId: p.id, qty: q(1), unitCost: rs(50000))]);
+      final d = env.app.sales.newDraft().copyWith(items: [env.app.sales.lineFor(env.reload(p.id))]);
+      await env.app.sales.complete(d.copyWith(paidAtSale: d.total));
+      env.clock.now = DateTime(2026, 3, 10, 10);
+    });
+    await tester.binding.setSurfaceSize(const Size(1600, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [servicesProvider.overrideWithValue(env.app)],
+      child: MaterialApp(theme: AppTheme.build(AppColors.darkPalette), home: const Root()),
+    ));
+    final c = ProviderScope.containerOf(tester.element(find.byType(Root)));
+    c.read(currentUserProvider.notifier).state = env.app.auth.findByUsername('owner');
+    await tester.pump();
+    c.read(navProvider.notifier).state = NavItem.dashboard;
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(_text(tester, 'mp-title'), 'Monthly Net Profit • March 2026');
+    expect(_text(tester, 'mp-adjusted'), 'Rs 0.00');
+
+    await _tap(tester, find.byKey(const Key('mp-deduct')));
+    await _tap(tester, find.byKey(const Key('pd-prev'))); // Apply to Profit Month: February 2026
+    expect(_text(tester, 'pd-month-note'), 'Deducted from February 2026 net profit');
+    await tester.enterText(find.byKey(const Key('pd-amount')), '20000');
+    await tester.enterText(find.byKey(const Key('pd-reason')), 'Owner drawings for February');
+    await _tap(tester, find.byKey(const Key('pd-save')));
+    await _settle(tester);
+    final saved = env.app.profitDeductions.list().single;
+    expect((saved.month, saved.date.day, saved.date.month), (DateTime(2026, 2), 10, 3), reason: 'February profit month, entered 10 March');
+    expect(_text(tester, 'mp-adjusted'), 'Rs 0.00', reason: 'March unchanged');
+
+    // Card: previous month shows February with the deduction.
+    await _tap(tester, find.byKey(const Key('mp-prev')));
+    expect(_text(tester, 'mp-title'), 'Monthly Net Profit • February 2026');
+    expect(_text(tester, 'mp-original'), 'Rs 100,000.00');
+    expect(_text(tester, 'mp-adjusted'), 'Rs 80,000.00');
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(env.dispose);
+  });
 }

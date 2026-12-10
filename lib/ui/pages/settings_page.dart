@@ -423,8 +423,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             title: const Text(
                               'Print receipt automatically after each sale',
                             ),
-                            subtitle: const Text(
-                              'Needs a quick-print printer above.',
+                            subtitle: Text(
+                              _s.receiptFormat == 'a4'
+                                  ? 'Only 58 / 80 mm receipts print automatically. With A4 selected nothing prints by itself.'
+                                  : 'Prints only the new sale\'s receipt, once, to the quick-print printer above. Turning this on never prints earlier invoices.',
                             ),
                             onChanged: (v) => _save({'autoPrintReceipt': v}),
                           ),
